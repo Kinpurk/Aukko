@@ -157,6 +157,7 @@ class LanguageLearningApp:
             self.next_button.config(state=tk.DISABLED)
             return
 
+        self.info_label.config(text="Choose the missing word.")
         self.question_label.config(text=exercise.prompt)
         for index, option in enumerate(exercise.options):
             self.option_buttons[index].config(text=option, state=tk.NORMAL, bg=self._button_color(index))
@@ -189,9 +190,9 @@ class LanguageLearningApp:
             button.config(state=tk.DISABLED)
 
         if result.is_correct:
-            messagebox.showinfo("Correct", f"Correct: {result.correct_answer}")
+            self.info_label.config(text=f"Correct: {result.correct_answer}")
         else:
-            messagebox.showerror("Wrong", f"The correct answer is: {result.correct_answer}")
+            self.info_label.config(text=f"Wrong. Correct answer: {result.correct_answer}")
 
         self.next_button.config(state=tk.NORMAL)
         self.update_saved_text()
@@ -253,7 +254,7 @@ class LanguageLearningApp:
 
     def finish_loading_with_error(self, message: str) -> None:
         self.start_button.config(state=tk.NORMAL)
-        self.disable_option_buttons()
+        self.clear_option_buttons()
         self.next_button.config(state=tk.DISABLED)
         self.question_label.config(text="Failed to scrape the webpage. Try a different URL.")
         self.info_label.config(text=message)
@@ -262,7 +263,7 @@ class LanguageLearningApp:
 
     def set_loading_state(self, question_text: str) -> None:
         self.start_button.config(state=tk.DISABLED)
-        self.disable_option_buttons()
+        self.clear_option_buttons()
         self.next_button.config(state=tk.DISABLED)
         self.question_label.config(text=question_text)
         self.info_label.config(text="Loading page content...")
@@ -270,6 +271,10 @@ class LanguageLearningApp:
     def disable_option_buttons(self) -> None:
         for index, button in enumerate(self.option_buttons):
             button.config(state=tk.DISABLED, bg=self._button_color(index))
+
+    def clear_option_buttons(self) -> None:
+        for index, button in enumerate(self.option_buttons):
+            button.config(text="", state=tk.DISABLED, bg=self._button_color(index))
 
     def update_stats(self) -> None:
         stats = self.session.stats()
