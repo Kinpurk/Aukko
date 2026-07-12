@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import threading
 import tkinter as tk
-from tkinter import messagebox, scrolledtext
+from tkinter import messagebox
 
 from .app_state import MistakeRecord, QuizSession
 from . import theme
@@ -16,19 +16,11 @@ from .web_scraper import (
     scrape_webpage,
     scrape_with_selenium,
 )
-from .widgets import ActionButton, DuolingoButton
+from .widgets import ActionButton, DuolingoButton, estimate_chip_width, fill_round_rect
 
 
 Scraper = Callable[[str], ScrapeResult]
 ScrapeCallback = Callable[[ScrapeResult | None, str | None], None]
-
-OPTION_GRID = (
-    (0, 0),
-    (0, 1),
-    (1, 0),
-    (1, 1),
-    (2, 0),
-)
 
 
 class LanguageLearningApp:
@@ -41,11 +33,17 @@ class LanguageLearningApp:
 
         self.session = QuizSession()
         self.current_url = ""
-        self.option_buttons: list[DuolingoButton] = []
+        self.option_buttons: list[DuolingoButton | None] = []
+        self.pending_selection: int | None = None
+        self.answer_revealed = False
+        self._options_visible = False
+        self.question_text = "Click Start and enter a URL to begin."
+        self.question_feedback = "neutral"
 
         self._build_sidebar()
         self._build_main_area()
         self._configure_review_tags()
+        self._bind_keyboard_shortcuts()
 
         self.root.bind("<Configure>", self.on_window_resize)
         self.update_info_label()
@@ -81,8 +79,18 @@ class LanguageLearningApp:
         )
         self.review_hint.grid(row=1, column=0, padx=theme.CARD_PADX, pady=(0, 8), sticky="w")
 
-        self.review_text = scrolledtext.ScrolledText(
+        self.review_card = tk.Frame(
             self.left_frame,
+            bg=theme.BG_CARD,
+            highlightbackground=theme.CARD_BORDER,
+            highlightthickness=1,
+        )
+        self.review_card.grid(row=2, column=0, sticky="nsew", padx=theme.CARD_PADX, pady=(0, theme.CARD_PADY))
+        self.review_card.grid_rowconfigure(0, weight=1)
+        self.review_card.grid_columnconfigure(0, weight=1)
+
+        self.review_text = tk.Text(
+            self.review_card,
             width=34,
             height=24,
             wrap=tk.WORD,
@@ -90,12 +98,15 @@ class LanguageLearningApp:
             bg=theme.BG_CARD,
             fg=theme.TEXT_PRIMARY,
             relief=tk.FLAT,
-            highlightbackground="#ECECEC",
-            highlightthickness=1,
+            borderwidth=0,
+            highlightthickness=0,
             padx=10,
             pady=10,
         )
-        self.review_text.grid(row=2, column=0, sticky="nsew", padx=theme.CARD_PADX, pady=(0, theme.CARD_PADY))
+        self.review_text.grid(row=0, column=0, sticky="nsew")
+
+        self.review_scrollbar = tk.Scrollbar(self.review_card, orient=tk.VERTICAL, command=self.review_text.yview)
+        self.review_text.config(yscrollcommand=self._sync_review_scrollbar)
 
     def _build_main_area(self) -> None:
         self.right_frame = tk.Frame(self.root, bg=theme.BG_APP)
@@ -156,54 +167,22 @@ class LanguageLearningApp:
         )
         self.prompt_heading.grid(row=1, column=0, sticky="w", pady=(0, 10))
 
-        self.question_frame = tk.Frame(
+        self.question_canvas = tk.Canvas(
             self.right_frame,
-            bg=theme.BG_CARD,
-            highlightbackground="#ECECEC",
-            highlightthickness=1,
+            height=112,
+            bg=theme.BG_APP,
+            highlightthickness=0,
+            borderwidth=0,
         )
-        self.question_frame.grid(row=2, column=0, sticky="ew", pady=(0, 20))
-        self.question_frame.grid_columnconfigure(0, weight=1)
+        self.question_canvas.grid(row=2, column=0, sticky="ew", pady=(0, 20))
+        self.question_canvas.bind("<Configure>", self._draw_question_card)
 
-        self.question_label = tk.Label(
-            self.question_frame,
-            text="Click Start and enter a URL to begin.",
-            wraplength=560,
-            justify="left",
-            font=(theme.FONT_FAMILY, 16),
-            padx=24,
-            pady=24,
-            bg=theme.BG_CARD,
-            fg=theme.TEXT_PRIMARY,
-            anchor="w",
-        )
-        self.question_label.grid(row=0, column=0, sticky="w")
+        self.options_center = tk.Frame(self.right_frame, bg=theme.BG_APP)
+        self.options_center.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        self.options_center.grid_remove()
 
-        self.options_outer = tk.Frame(self.right_frame, bg=theme.BG_APP)
-        self.options_outer.grid(row=3, column=0, sticky="n")
-        self.options_outer.grid_columnconfigure(0, weight=1)
-        self.options_outer.grid_columnconfigure(1, weight=1)
-
-        for index in range(4):
-            row, column = OPTION_GRID[index]
-            button = DuolingoButton(
-                self.options_outer,
-                text="",
-                command=lambda selected_index=index: self.check_answer(selected_index),
-            )
-            button.grid(row=row, column=column, padx=8, pady=8, sticky="")
-            self.option_buttons.append(button)
-
-        self.option_fifth_row = tk.Frame(self.options_outer, bg=theme.BG_APP)
-        self.option_fifth_row.grid(row=2, column=0, columnspan=2, pady=8)
-
-        fifth_button = DuolingoButton(
-            self.option_fifth_row,
-            text="",
-            command=lambda: self.check_answer(4),
-        )
-        fifth_button.pack()
-        self.option_buttons.append(fifth_button)
+        self.options_inner = tk.Frame(self.options_center, bg=theme.BG_APP)
+        self.options_inner.pack(anchor="center")
 
         self.bottom_frame = tk.Frame(self.right_frame, bg=theme.BG_APP)
         self.bottom_frame.grid(row=5, column=0, sticky="sew", pady=(16, 0))
@@ -227,6 +206,161 @@ class LanguageLearningApp:
         self.review_text.tag_configure("muted", foreground=theme.TEXT_SECONDARY, font=theme.FONT_SMALL)
         self.review_text.tag_configure("body", foreground=theme.TEXT_PRIMARY, font=theme.FONT_BODY)
         self.review_text.config(state=tk.DISABLED)
+
+    def _sync_review_scrollbar(self, first: str, last: str) -> None:
+        self.review_scrollbar.set(first, last)
+        if float(first) <= 0 and float(last) >= 1:
+            self.review_scrollbar.grid_remove()
+        else:
+            self.review_scrollbar.grid(row=0, column=1, sticky="ns")
+
+    def _set_question_text(self, text: str) -> None:
+        self.question_text = text
+        self._draw_question_card()
+
+    def _set_question_feedback(self, feedback: str) -> None:
+        self.question_feedback = feedback
+        self._draw_question_card()
+
+    def _draw_question_card(self, _event: tk.Event | None = None) -> None:
+        width = max(self.question_canvas.winfo_width(), 360)
+        height = max(self.question_canvas.winfo_height(), 96)
+
+        if self.question_feedback == "correct":
+            face = theme.FEEDBACK_CORRECT_BG
+            border = theme.FEEDBACK_CORRECT_BORDER
+        elif self.question_feedback == "wrong":
+            face = theme.FEEDBACK_WRONG_BG
+            border = theme.FEEDBACK_WRONG_BORDER
+        else:
+            face = theme.BG_CARD
+            border = theme.CARD_BORDER
+
+        self.question_canvas.delete("all")
+        fill_round_rect(self.question_canvas, 0, 0, width, height, theme.CARD_RADIUS, border)
+        fill_round_rect(self.question_canvas, 2, 2, width - 2, height - 2, theme.CARD_RADIUS - 2, face)
+        self.question_canvas.create_text(
+            24,
+            height // 2,
+            text=self.question_text,
+            width=max(240, width - 48),
+            anchor="w",
+            font=(theme.FONT_FAMILY, 16),
+            fill=theme.TEXT_PRIMARY,
+        )
+
+    def _bind_keyboard_shortcuts(self) -> None:
+        self.root.bind_all("<Return>", self.on_return_key, add="+")
+        self.root.bind_all("<KP_Enter>", self.on_return_key, add="+")
+        for index in range(1, 6):
+            self.root.bind_all(str(index), lambda event, option_index=index - 1: self.on_number_key(option_index), add="+")
+
+    def _render_option_bank(self, options: tuple[str, ...]) -> None:
+        for child in self.options_inner.winfo_children():
+            child.destroy()
+        self.option_buttons = []
+
+        chip_widths = [estimate_chip_width(option) for option in options]
+        max_row_width = max(420, self.right_frame.winfo_width() - 120)
+        max_chips_per_row = 3
+        rows: list[list[tuple[int, str]]] = []
+        current_row: list[tuple[int, str]] = []
+        current_width = 0
+
+        for index, (option, chip_width) in enumerate(zip(options, chip_widths, strict=True)):
+            gap = theme.OPTION_GAP if current_row else 0
+            if current_row and (
+                len(current_row) >= max_chips_per_row
+                or current_width + gap + chip_width > max_row_width
+            ):
+                rows.append(current_row)
+                current_row = []
+                current_width = 0
+                gap = 0
+
+            current_row.append((index, option))
+            current_width += gap + chip_width
+
+        if current_row:
+            rows.append(current_row)
+
+        indexed_buttons: list[DuolingoButton | None] = [None] * len(options)
+        for row_items in rows:
+            row_outer = tk.Frame(self.options_inner, bg=theme.BG_APP)
+            row_outer.pack(pady=4, fill=tk.X)
+            row_frame = tk.Frame(row_outer, bg=theme.BG_APP)
+            row_frame.pack(anchor="center")
+            for index, option in row_items:
+                button = DuolingoButton(
+                    row_frame,
+                    text=option,
+                    command=lambda selected_index=index: self.select_answer(selected_index),
+                )
+                button.pack(side=tk.LEFT, padx=theme.OPTION_GAP // 2)
+                indexed_buttons[index] = button
+
+        self.option_buttons = indexed_buttons
+
+    def _show_options(self) -> None:
+        self.options_center.grid()
+        self._options_visible = True
+
+    def _hide_options(self) -> None:
+        self.options_center.grid_remove()
+        self._options_visible = False
+        self.pending_selection = None
+        self.answer_revealed = False
+
+    def on_return_key(self, event: tk.Event) -> str | None:
+        focused = self.root.focus_get()
+        if focused == self.url_entry:
+            self.start_program()
+            return "break"
+
+        if self.answer_revealed:
+            self.next_question()
+            return "break"
+
+        if self._options_visible and not self.answer_revealed and self.pending_selection is not None:
+            self.submit_answer()
+            return "break"
+
+        return None
+
+    def on_number_key(self, option_index: int) -> str | None:
+        if self.root.focus_get() == self.url_entry:
+            return None
+        if not self._options_visible or self.answer_revealed:
+            return None
+
+        exercise = self.session.current_exercise
+        if exercise is None or option_index >= len(exercise.options):
+            return None
+
+        self.select_answer(option_index)
+        return "break"
+
+    def select_answer(self, selected_index: int) -> None:
+        if self.answer_revealed:
+            return
+
+        exercise = self.session.current_exercise
+        if exercise is None or selected_index >= len(exercise.options):
+            return
+
+        self.pending_selection = selected_index
+        for index, button in enumerate(self.option_buttons):
+            if button is None:
+                continue
+            if index == selected_index:
+                button.set_visual_state("selected")
+            elif index < len(exercise.options):
+                button.set_visual_state("default")
+
+    def submit_answer(self) -> None:
+        if self.answer_revealed or self.pending_selection is None:
+            return
+        self.check_answer(self.pending_selection)
 
     def update_info_label(self) -> None:
         if is_selenium_available():
@@ -253,14 +387,16 @@ class LanguageLearningApp:
             self.next_button.config(state=tk.DISABLED)
             return
 
-        self.info_label.config(text="Choose the missing word.", fg=theme.TEXT_SECONDARY)
-        self.question_label.config(text=exercise.prompt)
-        for index, option in enumerate(exercise.options):
-            button = self.option_buttons[index]
-            button.configure(text=option, state=tk.NORMAL)
-            button.set_visual_state("default")
+        self.answer_revealed = False
+        self.pending_selection = None
+        self._show_options()
+        self._render_option_bank(exercise.options)
+        self.info_label.config(text="Choose a word, then press Enter.", fg=theme.TEXT_SECONDARY)
+        self._set_question_feedback("neutral")
+        self._set_question_text(exercise.prompt)
 
         self.next_button.config(state=tk.DISABLED)
+        self.root.focus_set()
         self.update_stats()
 
     def check_answer(self, selected_index: int) -> None:
@@ -274,6 +410,8 @@ class LanguageLearningApp:
             return
 
         for index, button in enumerate(self.option_buttons):
+            if button is None:
+                continue
             option = str(button.cget("text"))
             is_selected = index == selected_index
             is_correct_option = normalize_word(option) == exercise.normalized_answer
@@ -288,14 +426,18 @@ class LanguageLearningApp:
             button.configure(state=tk.DISABLED)
 
         if result.is_correct:
-            self.info_label.config(text="Great job!", fg=theme.REVIEW_CORRECT)
+            self.info_label.config(text="Great job! Press Enter to continue.", fg=theme.REVIEW_CORRECT)
+            self._set_question_feedback("correct")
         else:
             self.info_label.config(
-                text=f"Correct answer: {result.correct_answer}",
+                text=f"Correct answer: {result.correct_answer}. Press Enter to continue.",
                 fg=theme.REVIEW_WRONG,
             )
+            self._set_question_feedback("wrong")
 
+        self.answer_revealed = True
         self.next_button.config(state=tk.NORMAL)
+        self.root.focus_set()
         self.update_review_panel()
         self.update_stats()
 
@@ -357,7 +499,8 @@ class LanguageLearningApp:
         self.start_button.config(state=tk.NORMAL)
         self.clear_option_buttons()
         self.next_button.config(state=tk.DISABLED)
-        self.question_label.config(text="Failed to scrape the webpage. Try a different URL.")
+        self._set_question_feedback("wrong")
+        self._set_question_text("Failed to scrape the webpage. Try a different URL.")
         self.info_label.config(text=message, fg=theme.REVIEW_WRONG)
         messagebox.showerror("Error", message)
         self.update_stats()
@@ -366,13 +509,15 @@ class LanguageLearningApp:
         self.start_button.config(state=tk.DISABLED)
         self.clear_option_buttons()
         self.next_button.config(state=tk.DISABLED)
-        self.question_label.config(text=question_text)
+        self._set_question_feedback("neutral")
+        self._set_question_text(question_text)
         self.info_label.config(text="Loading page content...", fg=theme.TEXT_SECONDARY)
 
     def clear_option_buttons(self) -> None:
-        for button in self.option_buttons:
-            button.configure(text="", state=tk.DISABLED)
-            button.set_visual_state("disabled")
+        for child in self.options_inner.winfo_children():
+            child.destroy()
+        self.option_buttons = []
+        self._hide_options()
 
     def update_stats(self) -> None:
         stats = self.session.stats()
@@ -413,7 +558,5 @@ class LanguageLearningApp:
 
     def on_window_resize(self, event: tk.Event) -> None:
         if event.widget == self.root:
-            new_width = self.right_frame.winfo_width() - 48
-            wraplength = max(360, new_width)
-            self.question_label.config(wraplength=wraplength)
+            self._draw_question_card()
             self.review_hint.config(wraplength=max(240, self.left_frame.winfo_width() - 32))

@@ -2,12 +2,112 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import tkinter as tk
+import tkinter.font as tkfont
 
 from . import theme
 
 
 ButtonState = str
 ButtonCommand = Callable[[], None] | None
+
+
+def _fill_rect(canvas: tk.Canvas, x1: int, y1: int, x2: int, y2: int, color: str) -> None:
+    canvas.create_rectangle(x1, y1, x2, y2, fill=color, outline=color, width=0)
+
+
+def _fill_arc(canvas: tk.Canvas, x1: int, y1: int, x2: int, y2: int, start: int, extent: int, color: str) -> None:
+    canvas.create_arc(x1, y1, x2, y2, start=start, extent=extent, style=tk.PIESLICE, fill=color, outline=color, width=0)
+
+
+def fill_round_rect(canvas: tk.Canvas, x1: int, y1: int, x2: int, y2: int, radius: int, color: str) -> None:
+    radius = max(0, min(radius, (x2 - x1) // 2, (y2 - y1) // 2))
+    if radius == 0:
+        _fill_rect(canvas, x1, y1, x2, y2, color)
+        return
+
+    _fill_arc(canvas, x1, y1, x1 + 2 * radius, y1 + 2 * radius, 90, 90, color)
+    _fill_arc(canvas, x2 - 2 * radius, y1, x2, y1 + 2 * radius, 0, 90, color)
+    _fill_arc(canvas, x1, y2 - 2 * radius, x1 + 2 * radius, y2, 180, 90, color)
+    _fill_arc(canvas, x2 - 2 * radius, y2 - 2 * radius, x2, y2, 270, 90, color)
+    _fill_rect(canvas, x1 + radius, y1, x2 - radius, y2, color)
+    _fill_rect(canvas, x1, y1 + radius, x2, y2 - radius, color)
+
+
+def fill_round_top_rect(canvas: tk.Canvas, x1: int, y1: int, x2: int, y2: int, radius: int, color: str) -> None:
+    radius = max(0, min(radius, (x2 - x1) // 2, max(y2 - y1, 0)))
+    if radius == 0:
+        _fill_rect(canvas, x1, y1, x2, y2, color)
+        return
+
+    _fill_arc(canvas, x1, y1, x1 + 2 * radius, y1 + 2 * radius, 90, 90, color)
+    _fill_arc(canvas, x2 - 2 * radius, y1, x2, y1 + 2 * radius, 0, 90, color)
+    _fill_rect(canvas, x1 + radius, y1, x2 - radius, y1 + radius, color)
+    _fill_rect(canvas, x1, y1 + radius, x2, y2, color)
+
+
+def fill_bottom_lip(canvas: tk.Canvas, x1: int, y_top: int, x2: int, y2: int, radius: int, color: str) -> None:
+    lip_height = y2 - y_top
+    radius = max(0, min(radius, (x2 - x1) // 2, lip_height))
+    if radius == 0:
+        _fill_rect(canvas, x1, y_top, x2, y2, color)
+        return
+
+    _fill_rect(canvas, x1, y_top, x2, y2 - radius, color)
+    _fill_arc(canvas, x1, y2 - 2 * radius, x1 + 2 * radius, y2, 180, 90, color)
+    _fill_arc(canvas, x2 - 2 * radius, y2 - 2 * radius, x2, y2, 270, 90, color)
+    _fill_rect(canvas, x1 + radius, y2 - radius, x2 - radius, y2, color)
+
+
+def draw_word_chip(
+    canvas: tk.Canvas,
+    width: int,
+    height: int,
+    palette: theme.ButtonColors,
+    text: str,
+    font: tuple[str, int, str] | tuple[str, int],
+) -> None:
+    shadow_depth = theme.SHADOW_HEIGHT
+    face_bottom = height - shadow_depth
+    radius = min(theme.BUTTON_RADIUS, max(face_bottom // 2, 1), width // 2)
+    border = 2
+
+    fill_round_rect(canvas, 0, shadow_depth, width, height, radius, palette.shadow)
+    fill_round_rect(canvas, 0, 0, width, face_bottom, radius, palette.border)
+    fill_round_rect(
+        canvas,
+        border,
+        border,
+        width - border,
+        face_bottom - border,
+        max(radius - border, 0),
+        palette.face,
+    )
+    canvas.create_text(
+        width // 2,
+        (face_bottom - border) // 2 + border // 2,
+        text=text,
+        font=font,
+        fill=palette.text,
+    )
+
+
+def draw_action_chip(
+    canvas: tk.Canvas,
+    width: int,
+    height: int,
+    face: str,
+    shadow: str,
+    text: str,
+    text_color: str,
+    font: tuple[str, int, str] | tuple[str, int],
+) -> None:
+    shadow_depth = theme.SHADOW_HEIGHT
+    face_bottom = height - shadow_depth
+    radius = min(theme.BUTTON_RADIUS, face_bottom // 2, width // 2)
+
+    fill_round_rect(canvas, 0, shadow_depth, width, height, radius, shadow)
+    fill_round_rect(canvas, 0, 0, width, face_bottom, radius, face)
+    canvas.create_text(width // 2, face_bottom // 2, text=text, font=font, fill=text_color)
 
 
 class DuolingoButton(tk.Frame):
@@ -28,69 +128,49 @@ class DuolingoButton(tk.Frame):
         self._state: ButtonState = "default"
         self._padx = padx
         self._pady = pady
-        self._font = font
+        self._font_spec = font
+        self._text = text
+        self._hover = False
+        self._font = tkfont.Font(font=self._font_spec)
 
-        self._shadow = tk.Frame(self, height=theme.SHADOW_HEIGHT, bg=theme.BUTTON_DEFAULT.shadow)
-        self._shadow.pack(fill=tk.X, side=tk.BOTTOM)
-
-        self._face = tk.Frame(
-            self,
-            bg=theme.BUTTON_DEFAULT.face,
-            highlightbackground=theme.BUTTON_DEFAULT.border,
-            highlightthickness=2,
-        )
-        self._face.pack(fill=tk.BOTH, expand=True)
-
-        self._label = tk.Label(
-            self._face,
-            text=text,
-            font=self._font,
-            bg=theme.BUTTON_DEFAULT.face,
-            fg=theme.BUTTON_DEFAULT.text,
-            padx=self._padx,
-            pady=self._pady,
-            cursor="hand2",
-        )
-        self._label.pack()
-
-        for widget in (self, self._face, self._label):
-            widget.bind("<Button-1>", self._on_click)
-            widget.bind("<Enter>", self._on_enter)
-            widget.bind("<Leave>", self._on_leave)
+        self._canvas = tk.Canvas(self, highlightthickness=0, bg=theme.BG_APP, cursor="hand2", bd=0)
+        self._canvas.pack()
+        self._canvas.bind("<Button-1>", self._on_click)
+        self._canvas.bind("<Enter>", self._on_enter)
+        self._canvas.bind("<Leave>", self._on_leave)
 
         if not self._enabled:
             self.set_visual_state("disabled")
+        else:
+            self._redraw()
 
     def configure(self, **kwargs: object) -> None:
         if "text" in kwargs:
-            text = str(kwargs.pop("text"))
-            self._label.config(text=text)
+            self._text = str(kwargs.pop("text"))
         if "command" in kwargs:
             self._command = kwargs.pop("command")  # type: ignore[assignment]
         if "state" in kwargs:
             state = str(kwargs.pop("state"))
             self._enabled = state != tk.DISABLED
-            if not self._enabled and self._state == "default":
+            if not self._enabled and self._state in {"default", "selected"}:
                 self.set_visual_state("disabled")
             elif self._enabled and self._state == "disabled":
                 self.set_visual_state("default")
+        self._redraw()
         super().configure(**kwargs)
 
     config = configure
 
     def cget(self, key: str) -> object:
         if key == "text":
-            return self._label.cget("text")
+            return self._text
         if key == "state":
             return tk.NORMAL if self._enabled else tk.DISABLED
         return super().cget(key)
 
     def set_visual_state(self, state: ButtonState) -> None:
-        palette = _palette_for_state(state)
         self._state = state
-        self._shadow.config(bg=palette.shadow)
-        self._face.config(bg=palette.face, highlightbackground=palette.border)
-        self._label.config(bg=palette.face, fg=palette.text)
+        self._redraw()
 
     def _on_click(self, _event: tk.Event) -> None:
         if self._enabled and self._command is not None:
@@ -98,11 +178,32 @@ class DuolingoButton(tk.Frame):
 
     def _on_enter(self, _event: tk.Event) -> None:
         if self._enabled and self._state == "default":
-            self._face.config(highlightbackground=theme.BUTTON_SELECTED.border)
+            self._hover = True
+            self._redraw()
 
     def _on_leave(self, _event: tk.Event) -> None:
-        if self._state == "default":
-            self._face.config(highlightbackground=theme.BUTTON_DEFAULT.border)
+        self._hover = False
+        self._redraw()
+
+    def _palette(self) -> theme.ButtonColors:
+        palette = _palette_for_state(self._state)
+        if self._hover and self._state == "default":
+            return theme.BUTTON_SELECTED
+        return palette
+
+    def _measure(self) -> tuple[int, int]:
+        text_width = self._font.measure(self._text)
+        text_height = self._font.metrics("linespace")
+        width = max(text_width + self._padx * 2 + 4, 64)
+        height = text_height + self._pady * 2 + theme.SHADOW_HEIGHT + 4
+        return width, height
+
+    def _redraw(self) -> None:
+        palette = self._palette()
+        width, height = self._measure()
+        self._canvas.config(width=width, height=height)
+        self._canvas.delete("all")
+        draw_word_chip(self._canvas, width, height, palette, self._text, self._font_spec)
 
 
 class ActionButton(tk.Frame):
@@ -123,54 +224,63 @@ class ActionButton(tk.Frame):
         self._enabled = state != tk.DISABLED
         self._bg = bg
         self._shadow_color = shadow
+        self._fg = fg
+        self._font_spec = font
+        self._text = text
+        self._font = tkfont.Font(font=self._font_spec)
 
-        self._shadow = tk.Frame(self, height=theme.SHADOW_HEIGHT, bg=shadow)
-        self._shadow.pack(fill=tk.X, side=tk.BOTTOM)
-
-        self._face = tk.Frame(self, bg=bg)
-        self._face.pack(fill=tk.BOTH, expand=True)
-
-        self._label = tk.Label(
-            self._face,
-            text=text,
-            font=font,
-            bg=bg,
-            fg=fg,
-            padx=24,
-            pady=10,
-            cursor="hand2",
-        )
-        self._label.pack()
-
-        for widget in (self, self._face, self._label):
-            widget.bind("<Button-1>", self._on_click)
+        self._canvas = tk.Canvas(self, highlightthickness=0, bg=theme.BG_APP, cursor="hand2", bd=0)
+        self._canvas.pack()
+        self._canvas.bind("<Button-1>", self._on_click)
 
         if not self._enabled:
-            opacity_bg = "#CFCFCF"
-            opacity_shadow = "#B0B0B0"
-            self._face.config(bg=opacity_bg)
-            self._label.config(bg=opacity_bg, cursor="arrow")
-            self._shadow.config(bg=opacity_shadow)
-
+            self._apply_disabled_look()
+        else:
+            self._redraw()
 
     def configure(self, **kwargs: object) -> None:
         if "state" in kwargs:
             state = str(kwargs.pop("state"))
             self._enabled = state != tk.DISABLED
-            opacity_bg = self._bg if self._enabled else "#CFCFCF"
-            opacity_shadow = self._shadow_color if self._enabled else "#B0B0B0"
-            self._face.config(bg=opacity_bg)
-            self._label.config(bg=opacity_bg, cursor="hand2" if self._enabled else "arrow")
-            self._shadow.config(bg=opacity_shadow)
+            if self._enabled:
+                self._redraw()
+            else:
+                self._apply_disabled_look()
         if "command" in kwargs:
             self._command = kwargs.pop("command")  # type: ignore[assignment]
         super().configure(**kwargs)
 
     config = configure
 
+    def cget(self, key: str) -> object:
+        if key == "state":
+            return tk.NORMAL if self._enabled else tk.DISABLED
+        return super().cget(key)
+
+    def _apply_disabled_look(self) -> None:
+        self._draw_button("#CFCFCF", "#B0B0B0", "#FFFFFF", "arrow")
+
+    def _redraw(self) -> None:
+        self._draw_button(self._bg, self._shadow_color, self._fg, "hand2")
+
+    def _draw_button(self, face: str, shadow: str, text_color: str, cursor: str) -> None:
+        text_width = self._font.measure(self._text)
+        text_height = self._font.metrics("linespace")
+        width = max(text_width + 48, 140)
+        height = text_height + 20 + theme.SHADOW_HEIGHT
+
+        self._canvas.config(width=width, height=height, cursor=cursor)
+        self._canvas.delete("all")
+        draw_action_chip(self._canvas, width, height, face, shadow, self._text, text_color, self._font_spec)
+
     def _on_click(self, _event: tk.Event) -> None:
         if self._enabled and self._command is not None:
             self._command()
+
+
+def estimate_chip_width(text: str, font: tuple[str, int, str] = theme.FONT_OPTION, padx: int = theme.OPTION_PADX) -> int:
+    measure_font = tkfont.Font(font=font)
+    return max(measure_font.measure(text) + padx * 2 + 4, 64)
 
 
 def _palette_for_state(state: ButtonState) -> theme.ButtonColors:
