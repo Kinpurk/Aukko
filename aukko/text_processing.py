@@ -8,6 +8,8 @@ from collections.abc import Sequence
 
 BLANK = "______"
 OPTION_COUNT = 5
+MIN_ANSWER_LENGTH = 4
+MAX_ANSWER_LENGTH = 18
 
 WORD_PATTERN = re.compile(r"\b[A-Za-z][A-Za-z'-]{2,}\b")
 SENTENCE_SPLIT_PATTERN = re.compile(r"(?<!\w\.\w.)(?<![A-Z][a-z]\.)(?<=[.!?])\s+")
@@ -145,7 +147,9 @@ def extract_words(text: str) -> tuple[str, ...]:
     normalized_words = {
         normalized
         for match in WORD_PATTERN.finditer(text)
-        if (normalized := normalize_word(match.group(0))) and len(normalized) >= 3 and normalized not in COMMON_WORDS
+        if (normalized := normalize_word(match.group(0)))
+        and MIN_ANSWER_LENGTH <= len(normalized) <= MAX_ANSWER_LENGTH
+        and normalized not in COMMON_WORDS
     }
     return tuple(sorted(normalized_words))
 
@@ -160,12 +164,19 @@ def create_fill_in_the_blank(
     rng: random.Random | None = None,
 ) -> Exercise | None:
     random_source = rng or random.Random()
-    candidates = tuple(match for match in WORD_PATTERN.finditer(sentence) if _is_answer_candidate(match.group(0)))
+    candidates = tuple(
+        sorted(
+            (match for match in WORD_PATTERN.finditer(sentence) if _is_answer_candidate(match.group(0))),
+            key=lambda match: _candidate_score(match.group(0)),
+            reverse=True,
+        )
+    )
 
     if not candidates:
         return None
 
-    chosen = random_source.choice(candidates)
+    preferred_candidates = candidates[: max(1, len(candidates) // 2)]
+    chosen = random_source.choice(preferred_candidates)
     answer = chosen.group(0)
     normalized_answer = normalize_word(answer)
     prompt = f"{sentence[:chosen.start()]}{BLANK}{sentence[chosen.end():]}"
@@ -188,13 +199,29 @@ def create_fill_in_the_blank(
 
 def _is_answer_candidate(word: str) -> bool:
     normalized = normalize_word(word)
-    return len(normalized) >= 4 and normalized not in COMMON_WORDS
+    return MIN_ANSWER_LENGTH <= len(normalized) <= MAX_ANSWER_LENGTH and normalized not in COMMON_WORDS
+
+
+def _candidate_score(word: str) -> int:
+    normalized = normalize_word(word)
+    length_score = max(0, 10 - abs(len(normalized) - 8))
+    case_score = 1 if not word.isupper() else 0
+    shape_score = 1 if "'" not in word and "-" not in word else 0
+    return length_score + case_score + shape_score
 
 
 def _choose_distractors(answer: str, all_words: Sequence[str], rng: random.Random) -> tuple[str, ...]:
-    unique_words = tuple(dict.fromkeys(word for word in all_words if word != answer and len(word) >= 3))
+    unique_words = tuple(
+        dict.fromkeys(
+            word
+            for word in all_words
+            if word != answer and MIN_ANSWER_LENGTH <= len(word) <= MAX_ANSWER_LENGTH and word not in COMMON_WORDS
+        )
+    )
+    close_words = tuple(word for word in unique_words if abs(len(word) - len(answer)) <= 1)
     similar_words = tuple(word for word in unique_words if abs(len(word) - len(answer)) <= 2)
-    source_words = similar_words if len(similar_words) >= OPTION_COUNT - 1 else unique_words
+    source_words = close_words if len(close_words) >= OPTION_COUNT - 1 else similar_words
+    source_words = source_words if len(source_words) >= OPTION_COUNT - 1 else unique_words
 
     if len(source_words) < OPTION_COUNT - 1:
         return tuple(source_words)
