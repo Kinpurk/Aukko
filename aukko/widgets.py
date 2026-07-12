@@ -16,19 +16,18 @@ class DuolingoButton(tk.Frame):
         master: tk.Misc,
         text: str = "",
         command: ButtonCommand = None,
-        font: tuple[str, int, str] | tuple[str, int] = theme.FONT_OPTION,
+        font: tuple[str, int, str] = theme.FONT_OPTION,
         padx: int = theme.OPTION_PADX,
         pady: int = theme.OPTION_PADY,
-        min_width: int = 120,
+        state: str = tk.NORMAL,
         **kwargs: object,
     ) -> None:
         super().__init__(master, bg=theme.BG_APP, **kwargs)
         self._command = command
-        self._enabled = True
+        self._enabled = state != tk.DISABLED
         self._state: ButtonState = "default"
         self._padx = padx
         self._pady = pady
-        self._min_width = min_width
         self._font = font
 
         self._shadow = tk.Frame(self, height=theme.SHADOW_HEIGHT, bg=theme.BUTTON_DEFAULT.shadow)
@@ -53,18 +52,19 @@ class DuolingoButton(tk.Frame):
             cursor="hand2",
         )
         self._label.pack()
-        self._label.config(width=max(self._min_width // 8, len(text) + 2))
 
         for widget in (self, self._face, self._label):
             widget.bind("<Button-1>", self._on_click)
             widget.bind("<Enter>", self._on_enter)
             widget.bind("<Leave>", self._on_leave)
 
+        if not self._enabled:
+            self.set_visual_state("disabled")
+
     def configure(self, **kwargs: object) -> None:
         if "text" in kwargs:
             text = str(kwargs.pop("text"))
             self._label.config(text=text)
-            self._label.config(width=max(self._min_width // 8, len(text) + 2))
         if "command" in kwargs:
             self._command = kwargs.pop("command")  # type: ignore[assignment]
         if "state" in kwargs:
@@ -115,11 +115,12 @@ class ActionButton(tk.Frame):
         shadow: str = theme.ACCENT_GREEN_SHADOW,
         fg: str = "#FFFFFF",
         font: tuple[str, int, str] = theme.FONT_OPTION,
+        state: str = tk.NORMAL,
         **kwargs: object,
     ) -> None:
         super().__init__(master, bg=theme.BG_APP, **kwargs)
         self._command = command
-        self._enabled = True
+        self._enabled = state != tk.DISABLED
         self._bg = bg
         self._shadow_color = shadow
 
@@ -143,6 +144,14 @@ class ActionButton(tk.Frame):
 
         for widget in (self, self._face, self._label):
             widget.bind("<Button-1>", self._on_click)
+
+        if not self._enabled:
+            opacity_bg = "#CFCFCF"
+            opacity_shadow = "#B0B0B0"
+            self._face.config(bg=opacity_bg)
+            self._label.config(bg=opacity_bg, cursor="arrow")
+            self._shadow.config(bg=opacity_shadow)
+
 
     def configure(self, **kwargs: object) -> None:
         if "state" in kwargs:
