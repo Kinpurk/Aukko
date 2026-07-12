@@ -13,6 +13,14 @@ MAX_ANSWER_LENGTH = 18
 
 WORD_PATTERN = re.compile(r"\b[A-Za-z][A-Za-z'-]{2,}\b")
 SENTENCE_SPLIT_PATTERN = re.compile(r"(?<!\w\.\w.)(?<![A-Z][a-z]\.)(?<=[.!?])\s+")
+REFERENCE_PATTERNS = (
+    re.compile(r"\[\s*\d+\s*\]"),
+    re.compile(r"\bArchived from the original\b", re.IGNORECASE),
+    re.compile(r"\bRetrieved\b", re.IGNORECASE),
+    re.compile(r"\bISBN\b", re.IGNORECASE),
+    re.compile(r"\bOCLC\b", re.IGNORECASE),
+    re.compile(r"\bdoi:", re.IGNORECASE),
+)
 
 COMMON_WORDS = {
     "about",
@@ -134,6 +142,9 @@ def is_suitable_sentence(sentence: str) -> bool:
     if has_too_many_numbers(sentence):
         return False
 
+    if _looks_like_reference(sentence):
+        return False
+
     compact_sentence = re.sub(r"\s", "", sentence)
     alphabetic_count = len(re.findall(r"[A-Za-z]", sentence))
     return bool(compact_sentence) and alphabetic_count / len(compact_sentence) >= 0.5
@@ -150,6 +161,7 @@ def extract_words(text: str) -> tuple[str, ...]:
         if (normalized := normalize_word(match.group(0)))
         and MIN_ANSWER_LENGTH <= len(normalized) <= MAX_ANSWER_LENGTH
         and normalized not in COMMON_WORDS
+        and _is_plain_lowercase_word(match.group(0))
     }
     return tuple(sorted(normalized_words))
 
@@ -166,7 +178,7 @@ def create_fill_in_the_blank(
     random_source = rng or random.Random()
     candidates = tuple(
         sorted(
-            (match for match in WORD_PATTERN.finditer(sentence) if _is_answer_candidate(match.group(0))),
+            (match for match in WORD_PATTERN.finditer(sentence) if _is_answer_candidate(sentence, match)),
             key=lambda match: _candidate_score(match.group(0)),
             reverse=True,
         )
@@ -197,17 +209,33 @@ def create_fill_in_the_blank(
     )
 
 
-def _is_answer_candidate(word: str) -> bool:
+def _looks_like_reference(sentence: str) -> bool:
+    return any(pattern.search(sentence) for pattern in REFERENCE_PATTERNS)
+
+
+def _is_answer_candidate(sentence: str, match: re.Match[str]) -> bool:
+    word = match.group(0)
     normalized = normalize_word(word)
-    return MIN_ANSWER_LENGTH <= len(normalized) <= MAX_ANSWER_LENGTH and normalized not in COMMON_WORDS
+    return (
+        MIN_ANSWER_LENGTH <= len(normalized) <= MAX_ANSWER_LENGTH
+        and normalized not in COMMON_WORDS
+        and _is_plain_lowercase_word(word)
+        and not _is_first_sentence_word(sentence, match.start())
+    )
+
+
+def _is_plain_lowercase_word(word: str) -> bool:
+    return word.isalpha() and word == word.lower()
+
+
+def _is_first_sentence_word(sentence: str, start_index: int) -> bool:
+    return not re.search(r"[A-Za-z]", sentence[:start_index])
 
 
 def _candidate_score(word: str) -> int:
     normalized = normalize_word(word)
     length_score = max(0, 10 - abs(len(normalized) - 8))
-    case_score = 1 if not word.isupper() else 0
-    shape_score = 1 if "'" not in word and "-" not in word else 0
-    return length_score + case_score + shape_score
+    return length_score
 
 
 def _choose_distractors(answer: str, all_words: Sequence[str], rng: random.Random) -> tuple[str, ...]:

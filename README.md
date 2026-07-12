@@ -4,16 +4,42 @@ Aukko is a desktop app for creating fill-in-the-blank exercises from webpage tex
 
 ## Run
 
-Install dependencies:
+Install dependencies on Windows PowerShell:
 
 ```powershell
 py -m pip install -r requirements.txt
 ```
 
-Start the app:
+Install dependencies on Linux or macOS:
+
+```bash
+python3 -m pip install -r requirements.txt
+```
+
+Start the app on Windows PowerShell:
 
 ```powershell
 py main.py
+```
+
+Start the app on Linux or macOS:
+
+```bash
+python3 main.py
+```
+
+## Tests
+
+Run automated tests on Windows PowerShell:
+
+```powershell
+py scripts/run_tests.py
+```
+
+Run automated tests on Linux or macOS:
+
+```bash
+python3 scripts/run_tests.py
 ```
 
 ## How To Use
