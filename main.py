@@ -12,8 +12,8 @@ def main() -> None:
         pass
 
     LanguageLearningApp(root)
-    root.geometry("1000x600")
-    root.minsize(800, 500)
+    root.geometry("1100x680")
+    root.minsize(900, 560)
     root.update_idletasks()
 
     width = root.winfo_width()

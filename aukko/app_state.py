@@ -11,13 +11,21 @@ class AnswerResult:
     selected_answer: str
     is_correct: bool
     correct_answer: str
-    saved_sentence: str | None
+    mistake: MistakeRecord | None
+
+
+@dataclass(frozen=True)
+class MistakeRecord:
+    sentence: str
+    prompt: str
+    correct_answer: str
+    selected_answer: str
 
 
 @dataclass(frozen=True)
 class QuizStats:
     total_sentences: int
-    saved_sentences: int
+    mistakes: int
     answered: int
     correct: int
     wrong: int
@@ -27,7 +35,7 @@ class QuizStats:
 class QuizSession:
     corpus: TextCorpus | None = None
     current_exercise: Exercise | None = None
-    saved_sentences: list[str] = field(default_factory=list)
+    mistakes: list[MistakeRecord] = field(default_factory=list)
     answered_count: int = 0
     correct_count: int = 0
     wrong_count: int = 0
@@ -37,7 +45,7 @@ class QuizSession:
     def load_corpus(self, corpus: TextCorpus) -> None:
         self.corpus = corpus
         self.current_exercise = None
-        self.saved_sentences = []
+        self.mistakes = []
         self.answered_count = 0
         self.correct_count = 0
         self.wrong_count = 0
@@ -70,37 +78,32 @@ class QuizSession:
 
         is_correct = normalize_word(selected_answer) == self.current_exercise.normalized_answer
         self.answered_count += 1
+        mistake: MistakeRecord | None = None
 
         if is_correct:
             self.correct_count += 1
-            saved_sentence = self._save_current_sentence()
         else:
             self.wrong_count += 1
-            saved_sentence = None
+            mistake = MistakeRecord(
+                sentence=self.current_exercise.sentence,
+                prompt=self.current_exercise.prompt,
+                correct_answer=self.current_exercise.answer,
+                selected_answer=selected_answer,
+            )
+            self.mistakes.append(mistake)
 
         return AnswerResult(
             selected_answer=selected_answer,
             is_correct=is_correct,
             correct_answer=self.current_exercise.answer,
-            saved_sentence=saved_sentence,
+            mistake=mistake,
         )
 
     def stats(self) -> QuizStats:
         return QuizStats(
             total_sentences=len(self.corpus.sentences) if self.corpus else 0,
-            saved_sentences=len(self.saved_sentences),
+            mistakes=len(self.mistakes),
             answered=self.answered_count,
             correct=self.correct_count,
             wrong=self.wrong_count,
         )
-
-    def _save_current_sentence(self) -> str | None:
-        if self.current_exercise is None:
-            return None
-
-        sentence = self.current_exercise.sentence
-        if sentence not in self.saved_sentences:
-            self.saved_sentences.append(sentence)
-            return sentence
-
-        return None
