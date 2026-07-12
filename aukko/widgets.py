@@ -11,26 +11,57 @@ ButtonState = str
 ButtonCommand = Callable[[], None] | None
 
 
-def _fill_rect(canvas: tk.Canvas, x1: int, y1: int, x2: int, y2: int, color: str) -> None:
-    canvas.create_rectangle(x1, y1, x2, y2, fill=color, outline=color, width=0)
+def _fill_rect(canvas: tk.Canvas, x1: int, y1: int, x2: int, y2: int, color: str, tags: str = "") -> None:
+    canvas.create_rectangle(x1, y1, x2, y2, fill=color, outline=color, width=0, tags=tags)
 
 
-def _fill_arc(canvas: tk.Canvas, x1: int, y1: int, x2: int, y2: int, start: int, extent: int, color: str) -> None:
-    canvas.create_arc(x1, y1, x2, y2, start=start, extent=extent, style=tk.PIESLICE, fill=color, outline=color, width=0)
+def _fill_arc(
+    canvas: tk.Canvas,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    start: int,
+    extent: int,
+    color: str,
+    tags: str = "",
+) -> None:
+    canvas.create_arc(
+        x1,
+        y1,
+        x2,
+        y2,
+        start=start,
+        extent=extent,
+        style=tk.PIESLICE,
+        fill=color,
+        outline=color,
+        width=0,
+        tags=tags,
+    )
 
 
-def fill_round_rect(canvas: tk.Canvas, x1: int, y1: int, x2: int, y2: int, radius: int, color: str) -> None:
+def fill_round_rect(
+    canvas: tk.Canvas,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    radius: int,
+    color: str,
+    tags: str = "",
+) -> None:
     radius = max(0, min(radius, (x2 - x1) // 2, (y2 - y1) // 2))
     if radius == 0:
-        _fill_rect(canvas, x1, y1, x2, y2, color)
+        _fill_rect(canvas, x1, y1, x2, y2, color, tags)
         return
 
-    _fill_arc(canvas, x1, y1, x1 + 2 * radius, y1 + 2 * radius, 90, 90, color)
-    _fill_arc(canvas, x2 - 2 * radius, y1, x2, y1 + 2 * radius, 0, 90, color)
-    _fill_arc(canvas, x1, y2 - 2 * radius, x1 + 2 * radius, y2, 180, 90, color)
-    _fill_arc(canvas, x2 - 2 * radius, y2 - 2 * radius, x2, y2, 270, 90, color)
-    _fill_rect(canvas, x1 + radius, y1, x2 - radius, y2, color)
-    _fill_rect(canvas, x1, y1 + radius, x2, y2 - radius, color)
+    _fill_arc(canvas, x1, y1, x1 + 2 * radius, y1 + 2 * radius, 90, 90, color, tags)
+    _fill_arc(canvas, x2 - 2 * radius, y1, x2, y1 + 2 * radius, 0, 90, color, tags)
+    _fill_arc(canvas, x1, y2 - 2 * radius, x1 + 2 * radius, y2, 180, 90, color, tags)
+    _fill_arc(canvas, x2 - 2 * radius, y2 - 2 * radius, x2, y2, 270, 90, color, tags)
+    _fill_rect(canvas, x1 + radius, y1, x2 - radius, y2, color, tags)
+    _fill_rect(canvas, x1, y1 + radius, x2, y2 - radius, color, tags)
 
 
 def fill_round_top_rect(canvas: tk.Canvas, x1: int, y1: int, x2: int, y2: int, radius: int, color: str) -> None:

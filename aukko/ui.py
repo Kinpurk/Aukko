@@ -79,15 +79,24 @@ class LanguageLearningApp:
         )
         self.review_hint.grid(row=1, column=0, padx=theme.CARD_PADX, pady=(0, 8), sticky="w")
 
-        self.review_card = tk.Frame(
+        self.review_canvas = tk.Canvas(
             self.left_frame,
-            bg=theme.BG_CARD,
-            highlightbackground=theme.CARD_BORDER,
-            highlightthickness=1,
+            bg=theme.BG_SIDEBAR,
+            highlightthickness=0,
+            borderwidth=0,
         )
-        self.review_card.grid(row=2, column=0, sticky="nsew", padx=theme.CARD_PADX, pady=(0, theme.CARD_PADY))
+        self.review_canvas.grid(row=2, column=0, sticky="nsew", padx=theme.CARD_PADX, pady=(0, theme.CARD_PADY))
+        self.review_canvas.bind("<Configure>", self._draw_review_card)
+
+        self.review_card = tk.Frame(self.review_canvas, bg=theme.BG_CARD)
         self.review_card.grid_rowconfigure(0, weight=1)
         self.review_card.grid_columnconfigure(0, weight=1)
+        self.review_card_window = self.review_canvas.create_window(
+            2,
+            2,
+            anchor="nw",
+            window=self.review_card,
+        )
 
         self.review_text = tk.Text(
             self.review_card,
@@ -103,7 +112,7 @@ class LanguageLearningApp:
             padx=10,
             pady=10,
         )
-        self.review_text.grid(row=0, column=0, sticky="nsew")
+        self.review_text.grid(row=0, column=0, sticky="nsew", padx=8, pady=8)
 
         self.review_scrollbar = tk.Scrollbar(self.review_card, orient=tk.VERTICAL, command=self.review_text.yview)
         self.review_text.config(yscrollcommand=self._sync_review_scrollbar)
@@ -127,14 +136,32 @@ class LanguageLearningApp:
         )
         self.url_label.grid(row=0, column=0, padx=(0, 8), sticky="w")
 
-        self.url_entry = tk.Entry(
+        self.url_canvas = tk.Canvas(
             self.top_frame,
+            height=theme.CONTROL_HEIGHT,
+            bg=theme.BG_APP,
+            highlightthickness=0,
+            borderwidth=0,
+        )
+        self.url_canvas.grid(row=0, column=1, sticky="ew")
+        self.url_canvas.bind("<Configure>", self._draw_url_field)
+
+        self.url_entry = tk.Entry(
+            self.url_canvas,
             font=theme.FONT_BODY,
             relief=tk.FLAT,
-            highlightbackground="#DEDEDE",
-            highlightthickness=1,
+            borderwidth=0,
+            highlightthickness=0,
+            bg=theme.BG_CARD,
+            fg=theme.TEXT_PRIMARY,
+            insertbackground=theme.TEXT_PRIMARY,
         )
-        self.url_entry.grid(row=0, column=1, sticky="ew", ipady=6)
+        self.url_entry_window = self.url_canvas.create_window(
+            theme.FIELD_PADX,
+            theme.CONTROL_HEIGHT // 2,
+            anchor="w",
+            window=self.url_entry,
+        )
         self.url_entry.insert(0, "https://en.wikipedia.org/wiki/Python_(programming_language)")
 
         self.start_button = ActionButton(
@@ -213,6 +240,56 @@ class LanguageLearningApp:
             self.review_scrollbar.grid_remove()
         else:
             self.review_scrollbar.grid(row=0, column=1, sticky="ns")
+
+    def _draw_review_card(self, _event: tk.Event | None = None) -> None:
+        width = max(self.review_canvas.winfo_width(), 180)
+        height = max(self.review_canvas.winfo_height(), 120)
+        self.review_canvas.delete("background")
+        fill_round_rect(
+            self.review_canvas,
+            0,
+            0,
+            width,
+            height,
+            theme.CARD_RADIUS,
+            theme.CARD_BORDER,
+            "background",
+        )
+        fill_round_rect(
+            self.review_canvas,
+            2,
+            2,
+            width - 2,
+            height - 2,
+            theme.CARD_RADIUS - 2,
+            theme.BG_CARD,
+            "background",
+        )
+        self.review_canvas.tag_lower("background")
+        self.review_canvas.itemconfigure(self.review_card_window, width=width - 4, height=height - 4)
+
+    def _draw_url_field(self, _event: tk.Event | None = None) -> None:
+        width = max(self.url_canvas.winfo_width(), 240)
+        height = theme.CONTROL_HEIGHT
+        self.url_canvas.delete("background")
+        fill_round_rect(self.url_canvas, 0, 0, width, height, theme.BUTTON_RADIUS, theme.CARD_BORDER, "background")
+        fill_round_rect(
+            self.url_canvas,
+            2,
+            2,
+            width - 2,
+            height - 2,
+            theme.BUTTON_RADIUS - 2,
+            theme.BG_CARD,
+            "background",
+        )
+        self.url_canvas.tag_lower("background")
+        self.url_canvas.itemconfigure(
+            self.url_entry_window,
+            width=max(80, width - theme.FIELD_PADX * 2),
+            height=height - theme.FIELD_PADY * 2,
+        )
+        self.url_canvas.coords(self.url_entry_window, theme.FIELD_PADX, height // 2)
 
     def _set_question_text(self, text: str) -> None:
         self.question_text = text
