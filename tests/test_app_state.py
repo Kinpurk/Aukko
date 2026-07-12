@@ -1,7 +1,7 @@
 import random
 import unittest
 
-from aukko.app_state import QuizSession
+from aukko.app_state import MistakeRecord, QuizSession
 from aukko.text_processing import TextCorpus
 
 
@@ -22,7 +22,7 @@ WORDS = (
 
 
 class QuizSessionTests(unittest.TestCase):
-    def test_correct_answer_updates_stats_and_saves_sentence(self) -> None:
+    def test_correct_answer_updates_stats_without_adding_mistake(self) -> None:
         session = QuizSession(rng=random.Random(1))
         session.load_corpus(
             TextCorpus(
@@ -44,10 +44,10 @@ class QuizSessionTests(unittest.TestCase):
         self.assertEqual(stats.answered, 1)
         self.assertEqual(stats.correct, 1)
         self.assertEqual(stats.wrong, 0)
-        self.assertEqual(stats.saved_sentences, 1)
-        self.assertEqual(session.saved_sentences, [exercise.sentence])
+        self.assertEqual(stats.mistakes, 0)
+        self.assertEqual(session.mistakes, [])
 
-    def test_wrong_answer_updates_stats_without_saving_sentence(self) -> None:
+    def test_wrong_answer_updates_stats_and_records_mistake(self) -> None:
         session = QuizSession(rng=random.Random(2))
         session.load_corpus(
             TextCorpus(
@@ -59,6 +59,7 @@ class QuizSessionTests(unittest.TestCase):
         exercise = session.next_exercise()
 
         self.assertIsNotNone(exercise)
+        assert exercise is not None
         result = session.check_answer("incorrect")
         stats = session.stats()
 
@@ -68,8 +69,18 @@ class QuizSessionTests(unittest.TestCase):
         self.assertEqual(stats.answered, 1)
         self.assertEqual(stats.correct, 0)
         self.assertEqual(stats.wrong, 1)
-        self.assertEqual(stats.saved_sentences, 0)
-        self.assertEqual(session.saved_sentences, [])
+        self.assertEqual(stats.mistakes, 1)
+        self.assertEqual(
+            session.mistakes,
+            [
+                MistakeRecord(
+                    sentence=exercise.sentence,
+                    prompt=exercise.prompt,
+                    correct_answer=exercise.answer,
+                    selected_answer="incorrect",
+                )
+            ],
+        )
 
     def test_next_exercise_does_not_repeat_before_all_sentences_are_used(self) -> None:
         session = QuizSession(rng=random.Random(3))
