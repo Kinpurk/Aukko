@@ -60,7 +60,7 @@ def scrape_webpage(url: str) -> ScrapeResult:
         raise ScrapeError("Could not load the page. Check the URL and try again.") from error
 
     if response.status_code != 200:
-        raise ScrapeError(f"The page returned status code {response.status_code}. Try another URL.")
+        raise ScrapeError(_http_error_message(response.status_code))
 
     content_type = response.headers.get("Content-Type", "").lower()
     if "text/html" not in content_type and "application/xhtml+xml" not in content_type:
@@ -155,6 +155,25 @@ def _random_user_agent_header() -> dict[str, str]:
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:89.0) Gecko/20100101 Firefox/89.0",
     )
     return {"User-Agent": random.choice(user_agents)}
+
+
+def _http_error_message(status_code: int) -> str:
+    if status_code in {401, 403}:
+        return (
+            "This website blocked automatic reading. "
+            "Try a different article, another website, or a page that does not require login."
+        )
+
+    if status_code == 404:
+        return "This page was not found. Check the URL or try another page."
+
+    if status_code == 429:
+        return "This website is receiving too many requests right now. Wait a bit or try another page."
+
+    if 500 <= status_code <= 599:
+        return "This website is having a server problem right now. Try again later or use another page."
+
+    return "This page could not be opened by the app. Check the URL or try another page."
 
 
 def _extract_text(html: bytes | str) -> str:
