@@ -248,6 +248,11 @@ class ActionButton(tk.Frame):
         fg: str = "#FFFFFF",
         font: tuple[str, int, str] = theme.FONT_OPTION,
         state: str = tk.NORMAL,
+        hover_bg: str | None = None,
+        hover_shadow: str | None = None,
+        hover_fg: str | None = None,
+        min_width: int = 140,
+        padx: int = 24,
         **kwargs: object,
     ) -> None:
         super().__init__(master, bg=theme.BG_APP, **kwargs)
@@ -258,11 +263,19 @@ class ActionButton(tk.Frame):
         self._fg = fg
         self._font_spec = font
         self._text = text
+        self._hover_bg = hover_bg or bg
+        self._hover_shadow = hover_shadow or shadow
+        self._hover_fg = hover_fg or fg
+        self._min_width = min_width
+        self._padx = padx
+        self._hover = False
         self._font = tkfont.Font(font=self._font_spec)
 
         self._canvas = tk.Canvas(self, highlightthickness=0, bg=theme.BG_APP, cursor="hand2", bd=0)
         self._canvas.pack()
         self._canvas.bind("<Button-1>", self._on_click)
+        self._canvas.bind("<Enter>", self._on_enter)
+        self._canvas.bind("<Leave>", self._on_leave)
 
         if not self._enabled:
             self._apply_disabled_look()
@@ -292,12 +305,15 @@ class ActionButton(tk.Frame):
         self._draw_button("#CFCFCF", "#B0B0B0", "#FFFFFF", "arrow")
 
     def _redraw(self) -> None:
-        self._draw_button(self._bg, self._shadow_color, self._fg, "hand2")
+        if self._hover:
+            self._draw_button(self._hover_bg, self._hover_shadow, self._hover_fg, "hand2")
+        else:
+            self._draw_button(self._bg, self._shadow_color, self._fg, "hand2")
 
     def _draw_button(self, face: str, shadow: str, text_color: str, cursor: str) -> None:
         text_width = self._font.measure(self._text)
         text_height = self._font.metrics("linespace")
-        width = max(text_width + 48, 140)
+        width = max(text_width + self._padx * 2, self._min_width)
         height = text_height + 20 + theme.SHADOW_HEIGHT
 
         self._canvas.config(width=width, height=height, cursor=cursor)
@@ -307,6 +323,16 @@ class ActionButton(tk.Frame):
     def _on_click(self, _event: tk.Event) -> None:
         if self._enabled and self._command is not None:
             self._command()
+
+    def _on_enter(self, _event: tk.Event) -> None:
+        if self._enabled:
+            self._hover = True
+            self._redraw()
+
+    def _on_leave(self, _event: tk.Event) -> None:
+        if self._enabled:
+            self._hover = False
+            self._redraw()
 
 
 def estimate_chip_width(text: str, font: tuple[str, int, str] = theme.FONT_OPTION, padx: int = theme.OPTION_PADX) -> int:

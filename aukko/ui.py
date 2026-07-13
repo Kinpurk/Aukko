@@ -3,11 +3,17 @@ from __future__ import annotations
 from collections.abc import Callable
 import threading
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 
-from .app_state import MistakeRecord, QuizSession
+from .app_state import (
+    DEFAULT_EXPORT_FILENAME,
+    QuizSession,
+    ReviewRecord,
+    corrected_sentence_parts,
+    save_sentences_to_file,
+)
 from . import theme
-from .text_processing import BLANK, normalize_word
+from .text_processing import normalize_word
 from .web_scraper import (
     ScrapeError,
     ScrapeResult,
@@ -42,7 +48,6 @@ class LanguageLearningApp:
 
         self._build_sidebar()
         self._build_main_area()
-        self._configure_review_tags()
         self._bind_keyboard_shortcuts()
 
         self.root.bind("<Configure>", self.on_window_resize)
@@ -55,11 +60,12 @@ class LanguageLearningApp:
         self.left_frame.grid(row=0, column=0, sticky="nsew")
         self.left_frame.grid_propagate(False)
         self.left_frame.grid_rowconfigure(2, weight=1)
+        self.left_frame.grid_rowconfigure(3, weight=0)
         self.left_frame.grid_columnconfigure(0, weight=1)
 
         self.review_title = tk.Label(
             self.left_frame,
-            text="Review Mistakes",
+            text="Review Sentences",
             bg=theme.BG_SIDEBAR,
             fg=theme.TEXT_PRIMARY,
             font=theme.FONT_TITLE,
@@ -69,7 +75,7 @@ class LanguageLearningApp:
 
         self.review_hint = tk.Label(
             self.left_frame,
-            text="Wrong answers appear here with the correct word highlighted.",
+            text="Answered sentences appear here with the inserted word highlighted.",
             bg=theme.BG_SIDEBAR,
             fg=theme.TEXT_SECONDARY,
             font=theme.FONT_SMALL,
@@ -98,24 +104,62 @@ class LanguageLearningApp:
             window=self.review_card,
         )
 
-        self.review_text = tk.Text(
+        self.review_inner_canvas = tk.Canvas(
             self.review_card,
-            width=34,
-            height=24,
-            wrap=tk.WORD,
-            font=theme.FONT_BODY,
             bg=theme.BG_CARD,
-            fg=theme.TEXT_PRIMARY,
-            relief=tk.FLAT,
-            borderwidth=0,
             highlightthickness=0,
-            padx=10,
-            pady=10,
+            borderwidth=0,
         )
-        self.review_text.grid(row=0, column=0, sticky="nsew", padx=8, pady=8)
+        self.review_inner_canvas.grid(row=0, column=0, sticky="nsew", padx=8, pady=8)
 
-        self.review_scrollbar = tk.Scrollbar(self.review_card, orient=tk.VERTICAL, command=self.review_text.yview)
-        self.review_text.config(yscrollcommand=self._sync_review_scrollbar)
+        self.review_list_frame = tk.Frame(self.review_inner_canvas, bg=theme.BG_CARD)
+        self.review_list_window = self.review_inner_canvas.create_window(
+            0,
+            0,
+            anchor="nw",
+            window=self.review_list_frame,
+        )
+        self.review_list_frame.bind("<Configure>", self._on_review_list_configure)
+        self.review_inner_canvas.bind("<Configure>", self._on_review_inner_resize)
+
+        self.review_scrollbar = tk.Scrollbar(self.review_card, orient=tk.VERTICAL, command=self.review_inner_canvas.yview)
+        self.review_inner_canvas.configure(yscrollcommand=self._sync_review_scrollbar)
+
+        self.review_actions = tk.Frame(self.left_frame, bg=theme.BG_SIDEBAR)
+        self.review_actions.grid(row=3, column=0, sticky="ew", padx=theme.CARD_PADX, pady=(0, theme.CARD_PADY))
+        self.review_actions.grid_columnconfigure(0, weight=1)
+        self.review_actions.grid_columnconfigure(1, weight=1)
+
+        self.save_sentences_button = ActionButton(
+            self.review_actions,
+            text="Save sentences",
+            command=self.save_review_sentences,
+            state=tk.DISABLED,
+            bg=theme.ACCENT_GREEN,
+            shadow=theme.ACCENT_GREEN_SHADOW,
+            font=theme.FONT_BODY,
+            hover_bg="#46B800",
+            hover_shadow="#3D9700",
+            min_width=118,
+            padx=14,
+        )
+        self.save_sentences_button.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+
+        self.clear_sentences_button = ActionButton(
+            self.review_actions,
+            text="Clear all",
+            command=self.clear_review_sentences,
+            state=tk.DISABLED,
+            bg=theme.REVIEW_WRONG,
+            shadow="#D93636",
+            fg="#FFFFFF",
+            font=theme.FONT_BODY,
+            hover_bg="#E43F3F",
+            hover_shadow="#C62F2F",
+            min_width=118,
+            padx=14,
+        )
+        self.clear_sentences_button.grid(row=0, column=1, sticky="ew", padx=(6, 0))
 
     def _build_main_area(self) -> None:
         self.right_frame = tk.Frame(self.root, bg=theme.BG_APP)
@@ -226,14 +270,6 @@ class LanguageLearningApp:
         )
         self.next_button.grid(row=0, column=1, sticky="e")
 
-    def _configure_review_tags(self) -> None:
-        self.review_text.config(state=tk.NORMAL)
-        self.review_text.tag_configure("wrong", foreground=theme.REVIEW_WRONG, font=(theme.FONT_FAMILY, 11, "bold"))
-        self.review_text.tag_configure("correct", foreground=theme.REVIEW_CORRECT, font=(theme.FONT_FAMILY, 11, "bold"))
-        self.review_text.tag_configure("muted", foreground=theme.TEXT_SECONDARY, font=theme.FONT_SMALL)
-        self.review_text.tag_configure("body", foreground=theme.TEXT_PRIMARY, font=theme.FONT_BODY)
-        self.review_text.config(state=tk.DISABLED)
-
     def _sync_review_scrollbar(self, first: str, last: str) -> None:
         self.review_scrollbar.set(first, last)
         if float(first) <= 0 and float(last) >= 1:
@@ -241,16 +277,23 @@ class LanguageLearningApp:
         else:
             self.review_scrollbar.grid(row=0, column=1, sticky="ns")
 
+    def _on_review_list_configure(self, _event: tk.Event | None = None) -> None:
+        self.review_inner_canvas.configure(scrollregion=self.review_inner_canvas.bbox("all"))
+
+    def _on_review_inner_resize(self, event: tk.Event) -> None:
+        self.review_inner_canvas.itemconfigure(self.review_list_window, width=event.width)
+
     def _draw_review_card(self, _event: tk.Event | None = None) -> None:
         width = max(self.review_canvas.winfo_width(), 180)
         height = max(self.review_canvas.winfo_height(), 120)
+        inset = 8
         self.review_canvas.delete("background")
         fill_round_rect(
             self.review_canvas,
             0,
             0,
-            width,
-            height,
+            width - 1,
+            height - 1,
             theme.CARD_RADIUS,
             theme.CARD_BORDER,
             "background",
@@ -259,14 +302,19 @@ class LanguageLearningApp:
             self.review_canvas,
             2,
             2,
-            width - 2,
-            height - 2,
+            width - 3,
+            height - 3,
             theme.CARD_RADIUS - 2,
             theme.BG_CARD,
             "background",
         )
         self.review_canvas.tag_lower("background")
-        self.review_canvas.itemconfigure(self.review_card_window, width=width - 4, height=height - 4)
+        self.review_canvas.coords(self.review_card_window, inset, inset)
+        self.review_canvas.itemconfigure(
+            self.review_card_window,
+            width=width - inset * 2,
+            height=height - inset * 2,
+        )
 
     def _draw_url_field(self, _event: tk.Event | None = None) -> None:
         width = max(self.url_canvas.winfo_width(), 240)
@@ -515,7 +563,8 @@ class LanguageLearningApp:
         self.answer_revealed = True
         self.next_button.config(state=tk.NORMAL)
         self.root.focus_set()
-        self.update_review_panel()
+        if result.is_correct:
+            self.append_latest_review_record()
         self.update_stats()
 
     def scrape_in_background(self, scraper: Scraper, callback: ScrapeCallback) -> None:
@@ -606,32 +655,192 @@ class LanguageLearningApp:
         )
 
     def update_review_panel(self) -> None:
-        self.review_text.config(state=tk.NORMAL)
-        self.review_text.delete(1.0, tk.END)
+        for child in self.review_list_frame.winfo_children():
+            child.destroy()
 
-        if self.session.mistakes:
-            for index, mistake in enumerate(reversed(self.session.mistakes), 1):
-                self._insert_mistake(index, mistake)
+        if self.session.review_records:
+            for record_index, record in enumerate(self.session.review_records):
+                self._create_review_row(record_index, record)
         else:
-            self.review_text.insert(tk.END, "No mistakes yet.\n\n", "body")
-            self.review_text.insert(
-                tk.END,
-                "When you pick the wrong word, it will show up here with the correct answer marked in green.",
-                "muted",
-            )
+            self._create_empty_review_label()
 
-        self.review_text.config(state=tk.DISABLED)
-        self.review_text.see(tk.END)
+        self._on_review_list_configure()
+        self._update_review_actions()
+        self.update_stats()
 
-    def _insert_mistake(self, index: int, mistake: MistakeRecord) -> None:
-        self.review_text.insert(tk.END, f"{index}. ", "muted")
-        before, after = mistake.prompt.split(BLANK, 1)
-        self.review_text.insert(tk.END, before, "body")
-        self.review_text.insert(tk.END, mistake.selected_answer, "wrong")
-        self.review_text.insert(tk.END, after + "\n", "body")
-        self.review_text.insert(tk.END, "Correct: ", "muted")
-        self.review_text.insert(tk.END, mistake.correct_answer, "correct")
-        self.review_text.insert(tk.END, "\n\n", "body")
+    def append_latest_review_record(self) -> None:
+        if not self.session.review_records:
+            return
+
+        if len(self.session.review_records) == 1:
+            for child in self.review_list_frame.winfo_children():
+                child.destroy()
+
+        record_index = len(self.session.review_records) - 1
+        self._create_review_row(record_index, self.session.review_records[record_index])
+        self._on_review_list_configure()
+        self._update_review_actions()
+        self.root.after_idle(lambda: self.review_inner_canvas.yview_moveto(1.0))
+
+    def _create_empty_review_label(self) -> None:
+        empty_label = tk.Label(
+            self.review_list_frame,
+            text="No reviewed sentences yet.\n\nAnswered sentences will appear here with the inserted word highlighted.",
+            bg=theme.BG_CARD,
+            fg=theme.TEXT_SECONDARY,
+            font=theme.FONT_SMALL,
+            justify="left",
+            anchor="nw",
+            wraplength=240,
+        )
+        empty_label.pack(fill=tk.X, padx=4, pady=4)
+
+    def _update_review_actions(self) -> None:
+        has_records = bool(self.session.review_records)
+        button_state = tk.NORMAL if has_records else tk.DISABLED
+        self.save_sentences_button.config(state=button_state)
+        self.clear_sentences_button.config(state=button_state)
+
+    def _create_review_row(self, record_index: int, record: ReviewRecord) -> None:
+        row = tk.Frame(self.review_list_frame, bg=theme.BG_CARD)
+        row.pack(fill=tk.X, padx=2, pady=(0, 6))
+
+        sentence_text = tk.Text(
+            row,
+            height=1,
+            wrap=tk.WORD,
+            font=theme.FONT_BODY,
+            bg=theme.BG_CARD,
+            fg=theme.TEXT_PRIMARY,
+            relief=tk.FLAT,
+            borderwidth=0,
+            highlightthickness=0,
+            padx=0,
+            pady=4,
+            cursor="arrow",
+        )
+        sentence_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(4, 36))
+        sentence_text.tag_configure("muted", foreground=theme.TEXT_SECONDARY, font=theme.FONT_SMALL)
+        sentence_text.tag_configure("body", foreground=theme.TEXT_PRIMARY, font=theme.FONT_BODY)
+        sentence_text.tag_configure("correct", foreground=theme.REVIEW_CORRECT, font=(theme.FONT_FAMILY, 11, "bold"))
+
+        before, correct, after = corrected_sentence_parts(record)
+        sentence_text.insert(tk.END, f"{record_index + 1}. ", "muted")
+        sentence_text.insert(tk.END, before, "body")
+        sentence_text.insert(tk.END, correct, "correct")
+        sentence_text.insert(tk.END, after, "body")
+        sentence_text.config(state=tk.DISABLED)
+        fitted_width = [0]
+
+        def fit_on_resize(event: tk.Event) -> None:
+            if event.width == fitted_width[0]:
+                return
+            fitted_width[0] = event.width
+            self.root.after_idle(lambda widget=sentence_text: self._fit_text_height(widget))
+
+        sentence_text.bind("<Configure>", fit_on_resize)
+
+        remove_button = tk.Canvas(
+            row,
+            bg=theme.BG_CARD,
+            width=28,
+            height=28,
+            highlightthickness=0,
+            borderwidth=0,
+            cursor="hand2",
+        )
+        self._draw_remove_button(remove_button, hovered=False)
+
+        def show_remove(_event: tk.Event | None = None) -> None:
+            row.config(bg=theme.BG_APP)
+            sentence_text.config(bg=theme.BG_APP)
+            remove_button.config(bg=theme.BG_APP)
+            remove_button.place(relx=1.0, x=-4, y=4, anchor="ne")
+
+        def schedule_hide(_event: tk.Event | None = None) -> None:
+            self.root.after(30, lambda: self._hide_remove_if_outside(row, sentence_text, remove_button))
+
+        row.bind("<Enter>", show_remove)
+        row.bind("<Leave>", schedule_hide)
+        sentence_text.bind("<Enter>", show_remove)
+        sentence_text.bind("<Leave>", schedule_hide)
+        remove_button.bind("<Enter>", lambda event: self._draw_remove_button(remove_button, hovered=True))
+        remove_button.bind("<Leave>", schedule_hide)
+        remove_button.bind("<Button-1>", lambda event, index=record_index: self.remove_review_sentence(index))
+
+    def _fit_text_height(self, text_widget: tk.Text) -> None:
+        if not text_widget.winfo_exists():
+            return
+        text_widget.update_idletasks()
+        display_lines = text_widget.count("1.0", "end-1c", "displaylines")
+        line_count = int(display_lines[0]) + 1 if display_lines else 1
+        text_widget.config(height=max(1, line_count))
+
+    def _draw_remove_button(self, canvas: tk.Canvas, hovered: bool) -> None:
+        canvas.delete("all")
+        face = theme.REVIEW_WRONG if hovered else theme.FEEDBACK_WRONG_BG
+        text_color = "#FFFFFF" if hovered else theme.REVIEW_WRONG
+        fill_round_rect(canvas, 0, 0, 28, 28, 8, face)
+        canvas.create_text(14, 13, text="×", fill=text_color, font=(theme.FONT_FAMILY, 14, "bold"))
+
+    def _hide_remove_if_outside(
+        self,
+        row: tk.Frame,
+        sentence_text: tk.Text,
+        remove_button: tk.Canvas,
+    ) -> None:
+        hovered_widget = self.root.winfo_containing(self.root.winfo_pointerx(), self.root.winfo_pointery())
+        current = hovered_widget
+        while current is not None:
+            if current == row:
+                return
+            current = current.master
+
+        remove_button.place_forget()
+        row.config(bg=theme.BG_CARD)
+        sentence_text.config(bg=theme.BG_CARD)
+        remove_button.config(bg=theme.BG_CARD)
+        self._draw_remove_button(remove_button, hovered=False)
+
+    def remove_review_sentence(self, record_index: int) -> None:
+        if not messagebox.askyesno("Remove sentence", "Remove this sentence from the review list?"):
+            return
+
+        self.session.remove_review_record_at(record_index)
+        self.update_review_panel()
+
+    def clear_review_sentences(self) -> None:
+        if not self.session.review_records:
+            return
+
+        if not messagebox.askyesno("Clear all sentences", "Remove all sentences from the review list?"):
+            return
+
+        self.session.clear_review_records()
+        self.update_review_panel()
+
+    def save_review_sentences(self) -> None:
+        records = self.session.review_records
+        if not records:
+            messagebox.showinfo("Nothing to save", "No corrected sentences yet.")
+            return
+
+        file_path = filedialog.asksaveasfilename(
+            defaultextension=".txt",
+            initialfile=DEFAULT_EXPORT_FILENAME,
+            filetypes=(("Text files", "*.txt"), ("All files", "*.*")),
+            title="Save corrected sentences",
+        )
+        if not file_path:
+            return
+
+        try:
+            save_sentences_to_file(records, file_path)
+        except OSError:
+            messagebox.showerror("Error", "Could not save the file.")
+            return
+
+        messagebox.showinfo("Saved", f"Saved {len(records)} sentence(s) to file.")
 
     def on_window_resize(self, event: tk.Event) -> None:
         if event.widget == self.root:
