@@ -1,7 +1,15 @@
 import random
 import unittest
 
-from aukko.text_processing import BLANK, build_corpus, create_fill_in_the_blank, extract_words, normalize_word
+from aukko.text_processing import (
+    BLANK,
+    build_corpus,
+    create_fill_in_the_blank,
+    extract_sentences,
+    extract_words,
+    looks_like_url,
+    normalize_word,
+)
 
 
 class TextProcessingTests(unittest.TestCase):
@@ -30,6 +38,44 @@ class TextProcessingTests(unittest.TestCase):
         self.assertIn("teacher", corpus.words)
         self.assertIn("vocabulary", corpus.words)
         self.assertNotIn("the", corpus.words)
+
+    def test_looks_like_url_detects_http_and_path_links(self) -> None:
+        self.assertTrue(
+            looks_like_url(
+                "https://veteraanienperinto.fi/index.php/jatkosota-etusivu/"
+                "jatkosodan-kertomukset/aselepo/muisteloita-sotatoimialueelta-kesasota/"
+            )
+        )
+        self.assertTrue(looks_like_url("www.example.com/page"))
+        self.assertTrue(looks_like_url("Read more at /jatkosota-etusivu/jatkosodan-kertomukset/ today."))
+        self.assertFalse(looks_like_url("Students practice vocabulary through meaningful context."))
+
+    def test_build_corpus_filters_url_sentences(self) -> None:
+        text = (
+            "https://veteraanienperinto.fi/index.php/jatkosota-etusivu/"
+            "jatkosodan-kertomukset/aselepo/muisteloita-sotatoimialueelta-kesasota/ . "
+            "Students practice vocabulary through meaningful context and careful repetition."
+        )
+
+        corpus = build_corpus(text)
+
+        self.assertEqual(
+            corpus.sentences,
+            ("Students practice vocabulary through meaningful context and careful repetition.",),
+        )
+
+    def test_extract_sentences_ignores_url_fragments_after_dot_split(self) -> None:
+        text = (
+            "See https://docs.python.org/3/library/re.html for details. "
+            "Students practice vocabulary through meaningful context and careful repetition."
+        )
+
+        sentences = extract_sentences(text)
+
+        self.assertEqual(
+            sentences,
+            ("Students practice vocabulary through meaningful context and careful repetition.",),
+        )
 
     def test_extract_words_filters_common_short_long_and_name_like_words(self) -> None:
         words = extract_words(
