@@ -21,6 +21,11 @@ REFERENCE_PATTERNS = (
     re.compile(r"\bOCLC\b", re.IGNORECASE),
     re.compile(r"\bdoi:", re.IGNORECASE),
 )
+URL_PATTERNS = (
+    re.compile(r"https?://", re.IGNORECASE),
+    re.compile(r"\bwww\.", re.IGNORECASE),
+    re.compile(r"/[\w-]+/[\w-]+/", re.IGNORECASE),
+)
 
 COMMON_WORDS = {
     "about",
@@ -145,6 +150,9 @@ def is_suitable_sentence(sentence: str) -> bool:
     if _looks_like_reference(sentence):
         return False
 
+    if looks_like_url(sentence):
+        return False
+
     compact_sentence = re.sub(r"\s", "", sentence)
     alphabetic_count = len(re.findall(r"[A-Za-z]", sentence))
     return bool(compact_sentence) and alphabetic_count / len(compact_sentence) >= 0.5
@@ -207,6 +215,10 @@ def create_fill_in_the_blank(
         normalized_answer=normalized_answer,
         options=tuple(options),
     )
+
+
+def looks_like_url(sentence: str) -> bool:
+    return any(pattern.search(sentence) for pattern in URL_PATTERNS)
 
 
 def _looks_like_reference(sentence: str) -> bool:

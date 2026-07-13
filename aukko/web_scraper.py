@@ -10,7 +10,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from .text_processing import TextCorpus, build_corpus
+from .text_processing import TextCorpus, build_corpus, looks_like_url
 
 
 try:
@@ -181,6 +181,10 @@ def _extract_text(html: bytes | str) -> str:
 
     for element in soup(["script", "style", "nav", "header", "footer", "aside"]):
         element.decompose()
+
+    for anchor in soup.find_all("a"):
+        if looks_like_url(anchor.get_text(strip=True)):
+            anchor.decompose()
 
     return re.sub(r"\s+", " ", soup.get_text(separator=" ", strip=True)).strip()
 
