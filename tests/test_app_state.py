@@ -1,7 +1,19 @@
 import random
+import tempfile
 import unittest
+from pathlib import Path
 
-from aukko.app_state import MistakeRecord, QuizSession
+from aukko.app_state import (
+    DEFAULT_EXPORT_FILENAME,
+    MistakeRecord,
+    QuizSession,
+    collect_corrected_sentences,
+    corrected_sentence_parts,
+    format_highlighted_word,
+    format_mistake_for_export,
+    format_sentences_for_export,
+    save_sentences_to_file,
+)
 from aukko.text_processing import TextCorpus
 
 
@@ -102,6 +114,97 @@ class QuizSessionTests(unittest.TestCase):
         assert first is not None
         assert second is not None
         self.assertNotEqual(first.sentence, second.sentence)
+
+    def test_corrected_sentence_parts_replaces_blank_with_correct_answer(self) -> None:
+        mistake = MistakeRecord(
+            sentence="Students practice vocabulary through meaningful context and repetition.",
+            prompt="Students practice ______ through meaningful context and repetition.",
+            correct_answer="vocabulary",
+            selected_answer="grammar",
+        )
+
+        self.assertEqual(
+            corrected_sentence_parts(mistake),
+            (
+                "Students practice ",
+                "vocabulary",
+                " through meaningful context and repetition.",
+            ),
+        )
+
+    def test_format_mistake_for_export_highlights_correct_word(self) -> None:
+        mistake = MistakeRecord(
+            sentence="Students practice vocabulary through meaningful context and repetition.",
+            prompt="Students practice ______ through meaningful context and repetition.",
+            correct_answer="vocabulary",
+            selected_answer="grammar",
+        )
+
+        self.assertEqual(format_highlighted_word("vocabulary"), "--vocabulary--")
+        self.assertEqual(
+            format_mistake_for_export(mistake, 1),
+            "1. Students practice --vocabulary-- through meaningful context and repetition.",
+        )
+
+    def test_collect_and_save_corrected_sentences(self) -> None:
+        mistakes = (
+            MistakeRecord(
+                sentence="First corrected sentence.",
+                prompt="First ______ sentence.",
+                correct_answer="corrected",
+                selected_answer="wrong",
+            ),
+            MistakeRecord(
+                sentence="Second corrected sentence.",
+                prompt="Second ______ sentence.",
+                correct_answer="corrected",
+                selected_answer="wrong",
+            ),
+        )
+
+        sentences = collect_corrected_sentences(mistakes)
+
+        self.assertEqual(sentences, ("First corrected sentence.", "Second corrected sentence."))
+        self.assertEqual(
+            format_sentences_for_export(mistakes),
+            "1. First --corrected-- sentence.\n2. Second --corrected-- sentence.",
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            file_path = Path(temp_dir) / DEFAULT_EXPORT_FILENAME
+            save_sentences_to_file(mistakes, str(file_path))
+            self.assertEqual(
+                file_path.read_text(encoding="utf-8"),
+                "1. First --corrected-- sentence.\n2. Second --corrected-- sentence.",
+            )
+
+    def test_clear_and_remove_mistakes(self) -> None:
+        session = QuizSession(rng=random.Random(4))
+        session.load_corpus(
+            TextCorpus(
+                sentences=(
+                    "Students practice vocabulary through meaningful context and repetition.",
+                    "Teachers prepare vocabulary practice through meaningful reading context.",
+                ),
+                words=WORDS,
+            )
+        )
+
+        first = session.next_exercise()
+        assert first is not None
+        session.check_answer("incorrect")
+
+        second = session.next_exercise()
+        assert second is not None
+        session.check_answer("incorrect")
+
+        self.assertEqual(len(session.mistakes), 2)
+
+        session.remove_mistake_at(0)
+        self.assertEqual(len(session.mistakes), 1)
+
+        session.clear_mistakes()
+        self.assertEqual(session.mistakes, [])
 
 
 if __name__ == "__main__":
